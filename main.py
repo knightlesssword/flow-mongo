@@ -1,7 +1,8 @@
 """
 FlowMongo — Flow Launcher plugin for MongoDB connection management.
 
-Usage (action keyword: mg):
+Usage (default action keyword "mg"; the real keyword is read from Flow's
+settings, so all examples below follow whatever you renamed it to):
   mg                       List saved connections
   mg <filter>              Filter connections by name
   mg add <name> <uri>      Save a new connection  (names must not contain spaces)
@@ -28,6 +29,15 @@ import subprocess
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).parent
+
+# Our own plugin ID, used to find the user's action keyword in Flow's main
+# Settings.json. Read from plugin.json so it can't drift out of sync.
+try:
+    PLUGIN_ID = json.loads(
+        (PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8")
+    ).get("ID", "")
+except Exception:
+    PLUGIN_ID = ""
 
 # Bundled dependencies (pip install pymongo --target lib/)
 _lib = PLUGIN_DIR / "lib"
@@ -80,6 +90,7 @@ class MongoPlugin:
     def __init__(self):
         self.manager = MongoManager(PLUGIN_DIR / "settings.json")
         self._settings = {}   # populated per-request from the JSON-RPC envelope
+        self._keyword = None  # cached action keyword (lazy, per-process)
         self._run()
 
     # ------------------------------------------------------------------
@@ -161,6 +172,29 @@ class MongoPlugin:
         except (TypeError, ValueError):
             return 50
         return max(1, min(n, 1000))
+
+    def _action_keyword(self) -> str:
+        """The user's current action keyword (default 'mg').
+
+        Flow omits the keyword from the query envelope, so read it from Flow's
+        main Settings.json — the user may have renamed it in the UI. Breadcrumb
+        ChangeQuery actions must use the real keyword or navigation breaks.
+        Cached per-process; any failure falls back to 'mg'.
+        """
+        if self._keyword is not None:
+            return self._keyword
+        kw = "mg"
+        try:
+            path = PLUGIN_DIR.parent.parent / "Settings" / "Settings.json"
+            plugins = json.loads(path.read_text(encoding="utf-8"))["PluginSettings"]["Plugins"]
+            words = plugins[PLUGIN_ID].get("ActionKeywords") or []
+            first = (words[0] if words else "").strip()
+            if first and first != "*":
+                kw = first
+        except Exception:
+            pass
+        self._keyword = kw
+        return kw
 
     # ------------------------------------------------------------------
     # Query handler — called on every keystroke
@@ -246,7 +280,7 @@ class MongoPlugin:
                     "Back to collection", f"{name}  ›  {db}  ›  {col}",
                     icon="back",
                     method="Flow.Launcher.ChangeQuery",
-                    params=[f"mg :doc {name} {db} {col} ", True],
+                    params=[f"{self._action_keyword()} :doc {name} {db} {col} ", True],
                     score=50, no_hide=True,
                 ),
             ]
@@ -272,7 +306,7 @@ class MongoPlugin:
                 "Copy Connection String", f"{masked}  —  includes password, asks to confirm",
                 icon="copy",
                 method="Flow.Launcher.ChangeQuery",
-                params=[f"mg :copyuri {name} ", True],
+                params=[f"{self._action_keyword()} :copyuri {name} ", True],
                 score=100, no_hide=True,
             ),
             _result(
@@ -322,7 +356,7 @@ class MongoPlugin:
             return [
                 _result(
                     "No connections saved",
-                    "Type:  mg add <name> <connection-uri>",
+                    f"Type:  {self._action_keyword()} add <name> <connection-uri>",
                     icon="add", score=0,
                 )
             ]
@@ -337,7 +371,7 @@ class MongoPlugin:
                 name, masked,
                 icon="mongo",
                 method="Flow.Launcher.ChangeQuery",
-                params=[f"mg :db {name} ", True],
+                params=[f"{self._action_keyword()} :db {name} ", True],
                 context=[name, uri],
                 score=100,
                 no_hide=True,
@@ -347,7 +381,7 @@ class MongoPlugin:
             return [_result(f"No connections match '{filt}'", "", icon="error", score=0)]
 
         results.append(_result(
-            "mg add <name> <uri>", "Add a new connection",
+            f"{self._action_keyword()} add <name> <uri>", "Add a new connection",
             icon="add", score=5,
         ))
         return results
@@ -377,7 +411,7 @@ class MongoPlugin:
             "← All connections", "Return to connection list",
             icon="back",
             method="Flow.Launcher.ChangeQuery",
-            params=["mg ", True],
+            params=[f"{self._action_keyword()} ", True],
             score=110, no_hide=True,
         )
 
@@ -395,7 +429,7 @@ class MongoPlugin:
                 db, f"{name}  ›  database",
                 icon="database",
                 method="Flow.Launcher.ChangeQuery",
-                params=[f"mg :col {name} {db} ", True],
+                params=[f"{self._action_keyword()} :col {name} {db} ", True],
                 context=[name, uri, db],
                 score=100, no_hide=True,
             ))
@@ -414,7 +448,7 @@ class MongoPlugin:
             f"← {name} / databases", "Return to database list",
             icon="back",
             method="Flow.Launcher.ChangeQuery",
-            params=[f"mg :db {name} ", True],
+            params=[f"{self._action_keyword()} :db {name} ", True],
             score=110, no_hide=True,
         )
 
@@ -442,7 +476,7 @@ class MongoPlugin:
                 col, subtitle,
                 icon="collection",
                 method="Flow.Launcher.ChangeQuery",
-                params=[f"mg :doc {name} {db} {col} ", True],
+                params=[f"{self._action_keyword()} :doc {name} {db} {col} ", True],
                 context=[name, uri, db, col],
                 score=100, no_hide=True,
             ))
@@ -462,7 +496,7 @@ class MongoPlugin:
             f"← {name} / {db} / collections", "Return to collection list",
             icon="back",
             method="Flow.Launcher.ChangeQuery",
-            params=[f"mg :col {name} {db} ", True],
+            params=[f"{self._action_keyword()} :col {name} {db} ", True],
             score=110, no_hide=True,
         )
 
@@ -511,8 +545,8 @@ class MongoPlugin:
         parts = text.split(" ", 1)
         if len(parts) < 2 or not parts[1].strip():
             return [_result(
-                "mg add <name> <connection-uri>",
-                "Example:  mg add local mongodb://localhost:27017",
+                f"{self._action_keyword()} add <name> <connection-uri>",
+                f"Example:  {self._action_keyword()} add local mongodb://localhost:27017",
                 icon="add", score=100,
             )]
         name, uri = parts[0], parts[1].strip()
@@ -534,7 +568,7 @@ class MongoPlugin:
     def _cmd_remove(self, name: str) -> list:
         conns = self.manager.get_connections()
         if not name:
-            return [_result("mg remove <name>", "Type the connection name to remove",
+            return [_result(f"{self._action_keyword()} remove <name>", "Type the connection name to remove",
                             icon="remove", score=100)]
         matches = [n for n in conns if name.lower() in n.lower()]
         if not matches:
@@ -553,7 +587,7 @@ class MongoPlugin:
     def _cmd_test(self, name: str) -> list:
         conns = self.manager.get_connections()
         if not name:
-            return [_result("mg test <name>", "Test a saved connection", icon="test")]
+            return [_result(f"{self._action_keyword()} test <name>", "Test a saved connection", icon="test")]
         if name not in conns:
             matches = [n for n in conns if name.lower() in n.lower()]
             if not matches:
