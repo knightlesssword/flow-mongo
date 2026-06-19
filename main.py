@@ -247,7 +247,7 @@ class MongoPlugin:
                 name, masked,
                 icon="mongo",
                 method="Flow.Launcher.ChangeQuery",
-                params=[f"mg :db {name} "],
+                params=[f"mg :db {name} ", True],
                 context=[name, uri],
                 score=100,
                 no_hide=True,
@@ -272,7 +272,7 @@ class MongoPlugin:
             "← All connections", "Return to connection list",
             icon="back",
             method="Flow.Launcher.ChangeQuery",
-            params=["mg "],
+            params=["mg ", True],
             score=110, no_hide=True,
         )
 
@@ -290,7 +290,7 @@ class MongoPlugin:
                 db, f"{name}  ›  database",
                 icon="database",
                 method="Flow.Launcher.ChangeQuery",
-                params=[f"mg :col {name} {db} "],
+                params=[f"mg :col {name} {db} ", True],
                 context=[name, uri, db],
                 score=100, no_hide=True,
             ))
@@ -309,7 +309,7 @@ class MongoPlugin:
             f"← {name} / databases", "Return to database list",
             icon="back",
             method="Flow.Launcher.ChangeQuery",
-            params=[f"mg :db {name} "],
+            params=[f"mg :db {name} ", True],
             score=110, no_hide=True,
         )
 
