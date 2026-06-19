@@ -83,25 +83,42 @@ class MongoPlugin:
     # ------------------------------------------------------------------
 
     def _run(self):
-        import io
+        # Classic Flow Launcher "python" runtime: the script is invoked once
+        # per request with the JSON-RPC request passed as a command-line
+        # argument (NOT over a persistent stdin loop — that's python_v2).
+        if len(sys.argv) > 1:
+            self._handle_once(sys.argv[1])
+            return
+
+        # Fallback: newline-delimited stdin loop (manual testing only).
+        # pythonw.exe may have sys.stdin == None, so guard carefully.
+        stdin = sys.stdin
+        if stdin is None:
+            return
         try:
+            import io
             # utf-8-sig strips BOM that some launchers (PowerShell) prepend
-            stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig")
-        except AttributeError:
-            stdin = sys.stdin
+            stdin = io.TextIOWrapper(stdin.buffer, encoding="utf-8-sig")
+        except (AttributeError, ValueError):
+            pass
         for line in stdin:
             line = line.strip()
-            if not line:
-                continue
-            try:
-                req = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            try:
-                self._dispatch(req)
-            except Exception:
-                sys.stderr.write(traceback.format_exc())
-            sys.stdout.flush()
+            if line:
+                self._handle_once(line)
+
+    def _handle_once(self, raw: str):
+        raw = raw.lstrip("﻿").strip()
+        if not raw:
+            return
+        try:
+            req = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        try:
+            self._dispatch(req)
+        except Exception:
+            sys.stderr.write(traceback.format_exc())
+        sys.stdout.flush()
 
     def _dispatch(self, req: dict):
         method = req.get("method", "")
