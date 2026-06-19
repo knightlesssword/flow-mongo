@@ -9,11 +9,14 @@ Usage (action keyword: mg):
   mg test <name>           Ping a connection and show result inline
 
 Navigation (set automatically when you select a result):
-  mg :db <name>            Browse databases for a connection
-  mg :db <name> <filter>   Filter databases
-  mg :col <name> <db>      Browse collections for a database
-  mg :col <name> <db> <f>  Filter collections
+  mg :db <name>                  Browse databases for a connection
+  mg :db <name> <filter>         Filter databases
+  mg :col <name> <db>            Browse collections for a database
+  mg :col <name> <db> <f>        Filter collections
+  mg :doc <name> <db> <col>      Browse documents in a collection (_id + preview)
+  mg :doc <name> <db> <col> <f>  Filter documents by id/field text
 
+Selecting a document copies its full Extended-JSON to the clipboard.
 Right-click any connection result for: copy URI, open Compass, test, remove.
 """
 
@@ -170,6 +173,15 @@ class MongoPlugin:
             filt = parts[2] if len(parts) > 2 else ""
             return self._show_collections(name, db, filt)
 
+        if text.startswith(":doc "):
+            rest = text[5:].strip()
+            parts = rest.split(" ", 3)
+            name = parts[0] if len(parts) > 0 else ""
+            db   = parts[1] if len(parts) > 1 else ""
+            col  = parts[2] if len(parts) > 2 else ""
+            filt = parts[3] if len(parts) > 3 else ""
+            return self._show_documents(name, db, col, filt)
+
         # User-typed commands
         lower = text.lower()
         if lower.startswith("add "):
@@ -189,6 +201,28 @@ class MongoPlugin:
     def context_menu(self, data: list) -> list:
         if not data or len(data) < 2:
             return []
+
+        # Document row context: [name, uri, db, col, full_json]
+        if len(data) >= 5:
+            name, _uri, db, col, full_json = data[0], data[1], data[2], data[3], data[4]
+            preview = full_json.replace("\n", " ")[:80]
+            return [
+                _result(
+                    "Copy Document JSON", preview,
+                    icon="copy",
+                    method="copy_to_clipboard",
+                    params=[full_json],
+                    score=100,
+                ),
+                _result(
+                    "Back to collection", f"{name}  ›  {db}  ›  {col}",
+                    icon="back",
+                    method="Flow.Launcher.ChangeQuery",
+                    params=[f"mg :doc {name} {db} {col} ", True],
+                    score=50, no_hide=True,
+                ),
+            ]
+
         name, uri = data[0], data[1]
         masked = self.manager.mask_uri(uri)
         return [
@@ -332,14 +366,64 @@ class MongoPlugin:
             results.append(_result(
                 col, subtitle,
                 icon="collection",
-                method="copy_to_clipboard",
-                params=[col],
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"mg :doc {name} {db} {col} ", True],
                 context=[name, uri, db, col],
-                score=100,
+                score=100, no_hide=True,
             ))
 
         if len(results) == 1:
             results.append(_result(f"No collections in '{db}'", "", icon="error", score=0))
+        return results
+
+    def _show_documents(self, name: str, db: str, col: str, filt: str = "",
+                        limit: int = 50) -> list:
+        conns = self.manager.get_connections()
+        if name not in conns:
+            return [_result(f"Unknown connection '{name}'", "", icon="error")]
+
+        uri = conns[name]
+        back = _result(
+            f"← {name} / {db} / collections", "Return to collection list",
+            icon="back",
+            method="Flow.Launcher.ChangeQuery",
+            params=[f"mg :col {name} {db} ", True],
+            score=110, no_hide=True,
+        )
+
+        try:
+            docs = self.manager.list_documents(uri, db, col, limit=limit)
+        except Exception as exc:
+            return [back, _result("Failed to load documents", str(exc)[:100], icon="error", score=0)]
+
+        if not docs:
+            return [back, _result(f"'{col}' is empty", "No documents to show", icon="error", score=0)]
+
+        filt_l = filt.lower()
+        results = [back]
+        for doc in docs:
+            id_str = self.manager.doc_id_str(doc)
+            preview = self.manager.summarize_document(doc)
+            if filt_l and filt_l not in id_str.lower() and filt_l not in preview.lower():
+                continue
+            full_json = self.manager.doc_to_json(doc)
+            results.append(_result(
+                id_str, preview,
+                icon="collection",
+                method="copy_to_clipboard",   # Enter copies the full document JSON
+                params=[full_json],
+                context=[name, uri, db, col, full_json],
+                score=100,
+            ))
+
+        if len(results) == 1:
+            results.append(_result(f"No documents match '{filt}'", "", icon="error", score=0))
+        elif len(docs) >= limit:
+            results.append(_result(
+                f"Showing first {limit} documents",
+                f"{name}  ›  {db}  ›  {col}  —  refine with a filter to narrow results",
+                icon="collection", score=1,
+            ))
         return results
 
     # ------------------------------------------------------------------

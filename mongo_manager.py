@@ -135,6 +135,87 @@ class MongoManager:
         except Exception:
             return None
 
+    def list_documents(self, uri: str, db_name: str, col_name: str,
+                       limit: int = 50, timeout_ms: int = 5000) -> List[dict]:
+        """Fetch up to `limit` documents from a collection (cached for the TTL)."""
+        key = f"docs:{uri}:{db_name}:{col_name}:{limit}"
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        from pymongo import MongoClient
+        client = MongoClient(uri, serverSelectionTimeoutMS=timeout_ms)
+        try:
+            docs: List[dict] = list(client[db_name][col_name].find().limit(limit))
+            self._cache.set(key, docs)
+            return docs
+        finally:
+            client.close()
+
+    # ------------------------------------------------------------------
+    # Document rendering helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def doc_id_str(doc: dict) -> str:
+        """The _id rendered as the headline value for a document row."""
+        if "_id" not in doc:
+            return "(no _id)"
+        return MongoManager._fmt_value(doc["_id"])
+
+    @staticmethod
+    def doc_to_json(doc: dict) -> str:
+        """Full document as Extended-JSON string (BSON-safe) for copying."""
+        try:
+            from bson import json_util
+            return json_util.dumps(doc, indent=2)
+        except Exception:
+            return str(doc)
+
+    @staticmethod
+    def summarize_document(doc: dict, max_fields: int = 8, max_len: int = 160) -> str:
+        """Compact 'key: value • key: value' preview of a document's other fields."""
+        parts: List[str] = []
+        for k, v in doc.items():
+            if k == "_id":
+                continue
+            parts.append(f"{k}: {MongoManager._fmt_value(v)}")
+            if len(parts) >= max_fields:
+                break
+        s = "   •   ".join(parts)
+        if len(s) > max_len:
+            s = s[: max_len - 1] + "…"
+        return s or "(only _id)"
+
+    @staticmethod
+    def _fmt_value(v, max_str: int = 48) -> str:
+        """Stringify a single BSON/JSON value compactly for previews."""
+        from datetime import datetime
+        try:
+            from bson import ObjectId
+        except Exception:
+            ObjectId = None  # type: ignore
+
+        if v is None:
+            return "null"
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if ObjectId is not None and isinstance(v, ObjectId):
+            return str(v)
+        if isinstance(v, (int, float)):
+            return str(v)
+        if isinstance(v, datetime):
+            return v.isoformat(sep=" ", timespec="seconds")
+        if isinstance(v, str):
+            return v if len(v) <= max_str else v[: max_str - 1] + "…"
+        if isinstance(v, dict):
+            keys = list(v.keys())
+            inner = ", ".join(keys[:4]) + ("…" if len(keys) > 4 else "")
+            return "{" + inner + "}"
+        if isinstance(v, (list, tuple)):
+            return f"[{len(v)} items]"
+        s = str(v)
+        return s if len(s) <= max_str else s[: max_str - 1] + "…"
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
