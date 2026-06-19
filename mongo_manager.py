@@ -253,3 +253,11 @@ class MongoManager:
     def mask_uri(uri: str) -> str:
         """Hide password in URI for display. mongodb://user:PASS@host → user:***@host"""
         return re.sub(r"(://[^:@/]+):([^@/]+)(@)", r"\1:***\3", uri)
+
+    @staticmethod
+    def host_from_uri(uri: str) -> str:
+        """Extract host[:port] (or comma-separated hosts) from a Mongo URI."""
+        rest = re.sub(r"^mongodb(\+srv)?://", "", uri)
+        if "@" in rest:
+            rest = rest.split("@", 1)[1]
+        return rest.split("/", 1)[0].split("?", 1)[0]

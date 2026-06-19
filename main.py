@@ -238,6 +238,7 @@ class MongoPlugin:
 
         name, uri = data[0], data[1]
         masked = self.manager.mask_uri(uri)
+        host = self.manager.host_from_uri(uri)
         return [
             _result(
                 "Copy Connection String", masked,
@@ -245,6 +246,20 @@ class MongoPlugin:
                 method="copy_to_clipboard",
                 params=[uri],
                 score=100,
+            ),
+            _result(
+                "Copy connection name", name,
+                icon="copy",
+                method="copy_to_clipboard",
+                params=[name],
+                score=95,
+            ),
+            _result(
+                "Copy host", host,
+                icon="copy",
+                method="copy_to_clipboard",
+                params=[host],
+                score=92,
             ),
             _result(
                 "Open in MongoDB Compass", f"Launch Compass with '{name}'",
