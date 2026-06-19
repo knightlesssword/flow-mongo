@@ -1,0 +1,13 @@
+{
+  "ID": "a4c9e2f1-3b7d-4e8a-9c5f-1d2e3f4a5b6c",
+  "ActionKeyword": "mg",
+  "Name": "FlowMongo",
+  "Description": "Browse and manage MongoDB connections — list databases, collections, and more",
+  "Author": "flowmongo",
+  "Version": "1.0.0",
+  "Language": "python_v2",
+  "Website": "https://github.com/yourusername/FlowMongo",
+  "IcoPath": "Images/app.png",
+  "ExecuteFileName": "main.py",
+  "MinimumAppVersion": "1.18.0"
+}

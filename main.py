@@ -1,0 +1,431 @@
+"""
+FlowMongo — Flow Launcher plugin for MongoDB connection management.
+
+Usage (action keyword: mg):
+  mg                       List saved connections
+  mg <filter>              Filter connections by name
+  mg add <name> <uri>      Save a new connection  (names must not contain spaces)
+  mg remove <name>         Remove a saved connection
+  mg test <name>           Ping a connection and show result inline
+
+Navigation (set automatically when you select a result):
+  mg :db <name>            Browse databases for a connection
+  mg :db <name> <filter>   Filter databases
+  mg :col <name> <db>      Browse collections for a database
+  mg :col <name> <db> <f>  Filter collections
+
+Right-click any connection result for: copy URI, open Compass, test, remove.
+"""
+
+import sys
+import json
+import traceback
+import os
+import subprocess
+from pathlib import Path
+
+PLUGIN_DIR = Path(__file__).parent
+sys.path.insert(0, str(PLUGIN_DIR))
+
+from mongo_manager import MongoManager
+
+# Map icon keys → relative paths (relative to plugin root for Flow Launcher)
+_ICO = {
+    "app":        "Images/app.png",
+    "mongo":      "Images/mongo.png",
+    "database":   "Images/database.png",
+    "collection": "Images/collection.png",
+    "add":        "Images/add.png",
+    "remove":     "Images/remove.png",
+    "error":      "Images/error.png",
+    "test":       "Images/test.png",
+    "copy":       "Images/copy.png",
+    "back":       "Images/back.png",
+}
+
+# Methods that must not be dispatched as plugin action callbacks
+_RESERVED = {"query", "context_menu", "initialize"}
+
+
+def _result(title: str, subtitle: str = "", icon: str = "app",
+            method: str = None, params: list = None,
+            context=None, score: int = 50, no_hide: bool = False) -> dict:
+    r: dict = {
+        "Title": title,
+        "SubTitle": subtitle,
+        "IcoPath": _ICO.get(icon, _ICO["app"]),
+        "Score": score,
+    }
+    if method:
+        r["JsonRPCAction"] = {
+            "method": method,
+            "parameters": params or [],
+            "dontHideAfterAction": no_hide,
+        }
+    if context is not None:
+        r["ContextData"] = context
+    return r
+
+
+class MongoPlugin:
+    def __init__(self):
+        self.manager = MongoManager(PLUGIN_DIR / "settings.json")
+        self._run()
+
+    # ------------------------------------------------------------------
+    # JSON-RPC loop
+    # ------------------------------------------------------------------
+
+    def _run(self):
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            try:
+                self._dispatch(req)
+            except Exception:
+                sys.stderr.write(traceback.format_exc())
+            sys.stdout.flush()
+
+    def _dispatch(self, req: dict):
+        method = req.get("method", "")
+        params = req.get("parameters", [])
+        rpc_id = req.get("id", 0)
+
+        if method == "query":
+            results = self.query(params[0] if params else "")
+            self._send(rpc_id, results)
+
+        elif method == "context_menu":
+            results = self.context_menu(params[0] if params else [])
+            self._send(rpc_id, results)
+
+        elif method == "initialize":
+            self._send(rpc_id, [])
+
+        elif method not in _RESERVED and hasattr(self, method) and not method.startswith("_"):
+            getattr(self, method)(*params)
+            self._send(rpc_id, [])
+
+        else:
+            self._send(rpc_id, [])
+
+    def _send(self, rpc_id, results):
+        print(json.dumps({"id": rpc_id, "result": results}))
+        sys.stdout.flush()
+
+    # ------------------------------------------------------------------
+    # Query handler — called on every keystroke
+    # ------------------------------------------------------------------
+
+    def query(self, text: str) -> list:
+        text = text.strip()
+
+        # Sub-navigation injected by ChangeQuery actions
+        if text.startswith(":db "):
+            rest = text[4:].strip()
+            parts = rest.split(" ", 1)
+            name = parts[0]
+            filt = parts[1] if len(parts) > 1 else ""
+            return self._show_databases(name, filt)
+
+        if text.startswith(":col "):
+            rest = text[5:].strip()
+            parts = rest.split(" ", 2)
+            name = parts[0] if len(parts) > 0 else ""
+            db   = parts[1] if len(parts) > 1 else ""
+            filt = parts[2] if len(parts) > 2 else ""
+            return self._show_collections(name, db, filt)
+
+        # User-typed commands
+        lower = text.lower()
+        if lower.startswith("add "):
+            return self._cmd_add(text[4:])
+        if lower.startswith("remove "):
+            return self._cmd_remove(text[7:].strip())
+        if lower.startswith("test "):
+            return self._cmd_test(text[5:].strip())
+
+        # Default: filter & list saved connections
+        return self._show_connections(text)
+
+    # ------------------------------------------------------------------
+    # Context menu (right-click a connection result)
+    # ------------------------------------------------------------------
+
+    def context_menu(self, data: list) -> list:
+        if not data or len(data) < 2:
+            return []
+        name, uri = data[0], data[1]
+        masked = self.manager.mask_uri(uri)
+        return [
+            _result(
+                "Copy Connection String", masked,
+                icon="copy",
+                method="copy_to_clipboard",
+                params=[uri],
+                score=100,
+            ),
+            _result(
+                "Open in MongoDB Compass", f"Launch Compass with '{name}'",
+                icon="mongo",
+                method="open_compass",
+                params=[uri],
+                score=90,
+            ),
+            _result(
+                "Test Connection", f"Ping '{name}'",
+                icon="test",
+                method="test_connection_notify",
+                params=[name, uri],
+                score=80,
+            ),
+            _result(
+                f"Remove '{name}'", "Delete this saved connection permanently",
+                icon="remove",
+                method="remove_connection",
+                params=[name],
+                score=70,
+            ),
+        ]
+
+    # ------------------------------------------------------------------
+    # View helpers
+    # ------------------------------------------------------------------
+
+    def _show_connections(self, filt: str = "") -> list:
+        conns = self.manager.get_connections()
+        if not conns:
+            return [
+                _result(
+                    "No connections saved",
+                    "Type:  mg add <name> <connection-uri>",
+                    icon="add", score=0,
+                )
+            ]
+
+        filt_l = filt.lower()
+        results = []
+        for name, uri in sorted(conns.items()):
+            if filt_l and filt_l not in name.lower():
+                continue
+            masked = self.manager.mask_uri(uri)
+            results.append(_result(
+                name, masked,
+                icon="mongo",
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"mg :db {name} "],
+                context=[name, uri],
+                score=100,
+                no_hide=True,
+            ))
+
+        if not results:
+            return [_result(f"No connections match '{filt}'", "", icon="error", score=0)]
+
+        results.append(_result(
+            "mg add <name> <uri>", "Add a new connection",
+            icon="add", score=5,
+        ))
+        return results
+
+    def _show_databases(self, name: str, filt: str = "") -> list:
+        conns = self.manager.get_connections()
+        if name not in conns:
+            return [_result(f"Unknown connection '{name}'", "", icon="error")]
+
+        uri = conns[name]
+        back = _result(
+            "← All connections", "Return to connection list",
+            icon="back",
+            method="Flow.Launcher.ChangeQuery",
+            params=["mg "],
+            score=110, no_hide=True,
+        )
+
+        try:
+            dbs = self.manager.list_databases(uri)
+        except Exception as exc:
+            return [back, _result("Connection failed", str(exc)[:100], icon="error", score=0)]
+
+        filt_l = filt.lower()
+        results = [back]
+        for db in sorted(dbs):
+            if filt_l and filt_l not in db.lower():
+                continue
+            results.append(_result(
+                db, f"{name}  ›  database",
+                icon="database",
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"mg :col {name} {db} "],
+                context=[name, uri, db],
+                score=100, no_hide=True,
+            ))
+
+        if len(results) == 1:
+            results.append(_result("No databases found", "", icon="error", score=0))
+        return results
+
+    def _show_collections(self, name: str, db: str, filt: str = "") -> list:
+        conns = self.manager.get_connections()
+        if name not in conns:
+            return [_result(f"Unknown connection '{name}'", "", icon="error")]
+
+        uri = conns[name]
+        back = _result(
+            f"← {name} / databases", "Return to database list",
+            icon="back",
+            method="Flow.Launcher.ChangeQuery",
+            params=[f"mg :db {name} "],
+            score=110, no_hide=True,
+        )
+
+        try:
+            cols = self.manager.list_collections(uri, db)
+        except Exception as exc:
+            return [back, _result("Failed to list collections", str(exc)[:100], icon="error", score=0)]
+
+        filt_l = filt.lower()
+        results = [back]
+        for col in sorted(cols):
+            if filt_l and filt_l not in col.lower():
+                continue
+
+            # Try to show document count from cache (non-blocking — only shows if already cached)
+            count = self.manager.get_collection_count(uri, db, col)
+            subtitle = f"{name}  ›  {db}  ›  {count:,} docs" if count is not None \
+                       else f"{name}  ›  {db}  ›  collection"
+
+            results.append(_result(
+                col, subtitle,
+                icon="collection",
+                method="copy_to_clipboard",
+                params=[col],
+                context=[name, uri, db, col],
+                score=100,
+            ))
+
+        if len(results) == 1:
+            results.append(_result(f"No collections in '{db}'", "", icon="error", score=0))
+        return results
+
+    # ------------------------------------------------------------------
+    # Command handlers (called from query)
+    # ------------------------------------------------------------------
+
+    def _cmd_add(self, text: str) -> list:
+        text = text.strip()
+        parts = text.split(" ", 1)
+        if len(parts) < 2 or not parts[1].strip():
+            return [_result(
+                "mg add <name> <connection-uri>",
+                "Example:  mg add local mongodb://localhost:27017",
+                icon="add", score=100,
+            )]
+        name, uri = parts[0], parts[1].strip()
+        if not uri.startswith(("mongodb://", "mongodb+srv://")):
+            return [_result(
+                "Invalid URI — must start with mongodb:// or mongodb+srv://",
+                uri[:80],
+                icon="error", score=100,
+            )]
+        return [_result(
+            f"Save connection '{name}'",
+            uri[:80],
+            icon="add",
+            method="add_connection",
+            params=[name, uri],
+            score=100,
+        )]
+
+    def _cmd_remove(self, name: str) -> list:
+        conns = self.manager.get_connections()
+        if not name:
+            return [_result("mg remove <name>", "Type the connection name to remove",
+                            icon="remove", score=100)]
+        matches = [n for n in conns if name.lower() in n.lower()]
+        if not matches:
+            return [_result(f"No connection matching '{name}'", "", icon="error", score=0)]
+        return [
+            _result(
+                f"Remove '{m}'", "Press Enter to permanently delete",
+                icon="remove",
+                method="remove_connection",
+                params=[m],
+                score=100,
+            )
+            for m in sorted(matches)
+        ]
+
+    def _cmd_test(self, name: str) -> list:
+        conns = self.manager.get_connections()
+        if not name:
+            return [_result("mg test <name>", "Test a saved connection", icon="test")]
+        if name not in conns:
+            matches = [n for n in conns if name.lower() in n.lower()]
+            if not matches:
+                return [_result(f"No connection matching '{name}'", "", icon="error")]
+            # Partial match: test them all
+            results = []
+            for m in sorted(matches):
+                ok, msg = self.manager.test_connection(conns[m])
+                icon = "mongo" if ok else "error"
+                status = "✓" if ok else "✗"
+                results.append(_result(f"{status}  {m}", msg, icon=icon, score=100))
+            return results
+        ok, msg = self.manager.test_connection(conns[name])
+        icon = "mongo" if ok else "error"
+        status = "✓  Connected" if ok else "✗  Failed"
+        return [_result(f"{status}  —  {name}", msg, icon=icon, score=100)]
+
+    # ------------------------------------------------------------------
+    # Action callbacks — invoked by Flow when user selects a result
+    # ------------------------------------------------------------------
+
+    def add_connection(self, name: str, uri: str):
+        self.manager.add_connection(name, uri)
+
+    def remove_connection(self, name: str):
+        self.manager.remove_connection(name)
+
+    def copy_to_clipboard(self, text: str):
+        """Copy text to Windows clipboard via PowerShell (stdin-safe, no injection risk)."""
+        try:
+            proc = subprocess.Popen(
+                ["powershell", "-NonInteractive", "-Command",
+                 "$t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            proc.communicate(input=text.encode("utf-8"))
+        except Exception as exc:
+            sys.stderr.write(f"[FlowMongo] clipboard error: {exc}\n")
+
+    def open_compass(self, uri: str):
+        """Launch MongoDB Compass with the given URI."""
+        username = os.environ.get("USERNAME", "")
+        candidates = [
+            r"C:\Program Files\MongoDB Compass\MongoDBCompass.exe",
+            rf"C:\Users\{username}\AppData\Local\MongoDBCompass\MongoDBCompass.exe",
+        ]
+        for path in candidates:
+            if os.path.exists(path):
+                subprocess.Popen([path, uri])
+                return
+        # Fall back to the mongodb:// URI scheme (registered by Compass installer)
+        os.startfile(uri)
+
+    def test_connection_notify(self, name: str, uri: str):
+        """Test a connection from context menu — result goes to stderr (Flow log)."""
+        ok, msg = self.manager.test_connection(uri)
+        status = "SUCCESS" if ok else "FAILED"
+        sys.stderr.write(f"[FlowMongo] test '{name}': {status} — {msg}\n")
+
+
+if __name__ == "__main__":
+    MongoPlugin()
