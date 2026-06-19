@@ -172,6 +172,35 @@ class MongoManager:
             return str(doc)
 
     @staticmethod
+    def mongosh_find_snippet(db_name: str, col_name: str, doc: dict) -> str:
+        """Paste-ready mongosh one-liner that fetches this document by _id."""
+        id_literal = MongoManager._mongosh_literal(doc.get("_id"))
+        return (f'db.getSiblingDB("{db_name}").{col_name}'
+                f'.findOne({{ _id: {id_literal} }})')
+
+    @staticmethod
+    def _mongosh_literal(v) -> str:
+        """Render an _id value as a mongosh literal (ObjectId/string/number/etc.)."""
+        try:
+            from bson import ObjectId
+        except Exception:
+            ObjectId = None  # type: ignore
+        if ObjectId is not None and isinstance(v, ObjectId):
+            return f'ObjectId("{v}")'
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, (int, float)):
+            return str(v)
+        if isinstance(v, str):
+            return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        # Fallback for other BSON types — Extended JSON is at least unambiguous
+        try:
+            from bson import json_util
+            return json_util.dumps(v)
+        except Exception:
+            return f'"{v}"'
+
+    @staticmethod
     def summarize_document(doc: dict, max_fields: int = 8, max_len: int = 160) -> str:
         """Compact 'key: value • key: value' preview of a document's other fields."""
         parts: List[str] = []

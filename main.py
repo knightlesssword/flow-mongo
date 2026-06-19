@@ -221,6 +221,13 @@ class MongoPlugin:
                     score=90,
                 ),
                 _result(
+                    "Copy mongosh snippet", f"db.getSiblingDB(\"{db}\").{col}.findOne(…)",
+                    icon="copy",
+                    method="copy_mongosh",
+                    params=[name, db, col, id_str],
+                    score=80,
+                ),
+                _result(
                     "Back to collection", f"{name}  ›  {db}  ›  {col}",
                     icon="back",
                     method="Flow.Launcher.ChangeQuery",
@@ -528,27 +535,38 @@ class MongoPlugin:
         except Exception as exc:
             sys.stderr.write(f"[FlowMongo] clipboard error: {exc}\n")
 
-    def copy_document(self, name: str, db: str, col: str, id_str: str):
-        """Re-fetch the document by its _id string and copy its JSON to the clipboard.
+    def _find_doc(self, name: str, db: str, col: str, id_str: str):
+        """Re-fetch a document by its _id string. Returns the doc or None.
 
-        The full JSON can't be passed through action parameters (command line has a
-        ~32KB limit), so we identify the doc by its small _id string and look it up.
+        The full document can't be passed through action parameters (command line
+        has a ~32KB limit), so we pass the small _id string and look it up here.
         """
-        conns = self.manager.get_connections()
-        uri = conns.get(name)
+        uri = self.manager.get_connections().get(name)
         if not uri:
-            sys.stderr.write(f"[FlowMongo] copy_document: unknown connection '{name}'\n")
-            return
+            sys.stderr.write(f"[FlowMongo] unknown connection '{name}'\n")
+            return None
         try:
             docs = self.manager.list_documents(uri, db, col, limit=50)
         except Exception as exc:
-            sys.stderr.write(f"[FlowMongo] copy_document: fetch failed: {exc}\n")
-            return
+            sys.stderr.write(f"[FlowMongo] document fetch failed: {exc}\n")
+            return None
         for doc in docs:
             if self.manager.doc_id_str(doc) == id_str:
-                self.copy_to_clipboard(self.manager.doc_to_json(doc))
-                return
-        sys.stderr.write(f"[FlowMongo] copy_document: _id '{id_str}' not found in first 50\n")
+                return doc
+        sys.stderr.write(f"[FlowMongo] _id '{id_str}' not found in first 50\n")
+        return None
+
+    def copy_document(self, name: str, db: str, col: str, id_str: str):
+        """Copy the full document JSON to the clipboard."""
+        doc = self._find_doc(name, db, col, id_str)
+        if doc is not None:
+            self.copy_to_clipboard(self.manager.doc_to_json(doc))
+
+    def copy_mongosh(self, name: str, db: str, col: str, id_str: str):
+        """Copy a mongosh findOne snippet for this document to the clipboard."""
+        doc = self._find_doc(name, db, col, id_str)
+        if doc is not None:
+            self.copy_to_clipboard(self.manager.mongosh_find_snippet(db, col, doc))
 
     def open_compass(self, uri: str):
         """Launch MongoDB Compass with the given URI."""
