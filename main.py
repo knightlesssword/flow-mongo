@@ -214,6 +214,13 @@ class MongoPlugin:
                     score=100,
                 ),
                 _result(
+                    "Copy _id", id_str,
+                    icon="copy",
+                    method="copy_to_clipboard",
+                    params=[id_str],
+                    score=90,
+                ),
+                _result(
                     "Back to collection", f"{name}  ›  {db}  ›  {col}",
                     icon="back",
                     method="Flow.Launcher.ChangeQuery",
