@@ -425,11 +425,13 @@ class MongoPlugin:
         """Copy text to Windows clipboard via PowerShell (stdin-safe, no injection risk)."""
         try:
             proc = subprocess.Popen(
-                ["powershell", "-NonInteractive", "-Command",
+                ["powershell", "-NonInteractive", "-NoProfile", "-Command",
                  "$t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                # Suppress the flashing console window when launched from pythonw.exe
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             proc.communicate(input=text.encode("utf-8"))
         except Exception as exc:
