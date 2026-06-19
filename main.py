@@ -202,16 +202,15 @@ class MongoPlugin:
         if not data or len(data) < 2:
             return []
 
-        # Document row context: [name, uri, db, col, full_json]
-        if len(data) >= 5:
-            name, _uri, db, col, full_json = data[0], data[1], data[2], data[3], data[4]
-            preview = full_json.replace("\n", " ")[:80]
+        # Document row context: [name, db, col, id_str]
+        if len(data) >= 4:
+            name, db, col, id_str = data[0], data[1], data[2], data[3]
             return [
                 _result(
-                    "Copy Document JSON", preview,
+                    "Copy Document JSON", f"_id: {id_str}",
                     icon="copy",
-                    method="copy_to_clipboard",
-                    params=[full_json],
+                    method="copy_document",
+                    params=[name, db, col, id_str],
                     score=100,
                 ),
                 _result(
@@ -406,13 +405,14 @@ class MongoPlugin:
             preview = self.manager.summarize_document(doc)
             if filt_l and filt_l not in id_str.lower() and filt_l not in preview.lower():
                 continue
-            full_json = self.manager.doc_to_json(doc)
+            # Pass only a small reference, NOT the full JSON — action parameters
+            # are serialized onto the command line, which has a ~32KB limit.
             results.append(_result(
                 id_str, preview,
                 icon="collection",
-                method="copy_to_clipboard",   # Enter copies the full document JSON
-                params=[full_json],
-                context=[name, uri, db, col, full_json],
+                method="copy_document",   # Enter re-fetches this doc and copies its JSON
+                params=[name, db, col, id_str],
+                context=[name, db, col, id_str],
                 score=100,
             ))
 
@@ -520,6 +520,28 @@ class MongoPlugin:
             proc.communicate(input=text.encode("utf-8"))
         except Exception as exc:
             sys.stderr.write(f"[FlowMongo] clipboard error: {exc}\n")
+
+    def copy_document(self, name: str, db: str, col: str, id_str: str):
+        """Re-fetch the document by its _id string and copy its JSON to the clipboard.
+
+        The full JSON can't be passed through action parameters (command line has a
+        ~32KB limit), so we identify the doc by its small _id string and look it up.
+        """
+        conns = self.manager.get_connections()
+        uri = conns.get(name)
+        if not uri:
+            sys.stderr.write(f"[FlowMongo] copy_document: unknown connection '{name}'\n")
+            return
+        try:
+            docs = self.manager.list_documents(uri, db, col, limit=50)
+        except Exception as exc:
+            sys.stderr.write(f"[FlowMongo] copy_document: fetch failed: {exc}\n")
+            return
+        for doc in docs:
+            if self.manager.doc_id_str(doc) == id_str:
+                self.copy_to_clipboard(self.manager.doc_to_json(doc))
+                return
+        sys.stderr.write(f"[FlowMongo] copy_document: _id '{id_str}' not found in first 50\n")
 
     def open_compass(self, uri: str):
         """Launch MongoDB Compass with the given URI."""
