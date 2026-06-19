@@ -394,19 +394,24 @@ class MongoPlugin:
         )
 
         try:
-            counts = self.manager.list_collections_with_counts(uri, db)
+            info = self.manager.list_collections_info(uri, db)
         except Exception as exc:
             return [back, _result("Failed to list collections", str(exc)[:100], icon="error", score=0)]
 
         filt_l = filt.lower()
         results = [back]
-        for col in sorted(counts):
+        for col in sorted(info):
             if filt_l and filt_l not in col.lower():
                 continue
 
-            count = counts[col]
-            subtitle = f"{name}  ›  {db}  ›  {count:,} docs" if count is not None \
-                       else f"{name}  ›  {db}  ›  collection"
+            ctype = info[col]["type"]
+            count = info[col]["count"]
+            if ctype == "view":
+                detail = "view"
+            else:
+                docs = f"{count:,} docs" if count is not None else "collection"
+                detail = f"{docs}  ·  {ctype}" if ctype != "collection" else docs
+            subtitle = f"{name}  ›  {db}  ›  {detail}"
 
             results.append(_result(
                 col, subtitle,

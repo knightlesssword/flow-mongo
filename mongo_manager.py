@@ -103,13 +103,14 @@ class MongoManager:
         finally:
             client.close()
 
-    def list_collections_with_counts(self, uri: str, db_name: str,
-                                     timeout_ms: int = 5000) -> Dict[str, Optional[int]]:
-        """Map each collection to its estimated document count, using one client.
+    def list_collections_info(self, uri: str, db_name: str,
+                              timeout_ms: int = 5000) -> Dict[str, dict]:
+        """Map each non-system collection to {'type', 'count'}, using one client.
 
-        Count is None for collections that don't support it (e.g. views).
+        'type' is 'collection', 'view', or 'timeseries'. 'count' is the estimated
+        document count, or None for views / when counting fails.
         """
-        key = f"colcounts:{uri}:{db_name}"
+        key = f"colinfo:{uri}:{db_name}"
         hit = self._cache.get(key)
         if hit is not None:
             return hit
@@ -117,14 +118,21 @@ class MongoManager:
         client = MongoClient(uri, serverSelectionTimeoutMS=timeout_ms)
         try:
             db = client[db_name]
-            counts: Dict[str, Optional[int]] = {}
-            for col in db.list_collection_names():
-                try:
-                    counts[col] = db[col].estimated_document_count()
-                except Exception:
-                    counts[col] = None
-            self._cache.set(key, counts)
-            return counts
+            info: Dict[str, dict] = {}
+            for spec in db.list_collections():
+                name = spec.get("name", "")
+                if name.startswith("system."):
+                    continue
+                ctype = spec.get("type", "collection")
+                count: Optional[int] = None
+                if ctype != "view":
+                    try:
+                        count = db[name].estimated_document_count()
+                    except Exception:
+                        count = None
+                info[name] = {"type": ctype, "count": count}
+            self._cache.set(key, info)
+            return info
         finally:
             client.close()
 
