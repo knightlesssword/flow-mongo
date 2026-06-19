@@ -5,7 +5,7 @@
   "Description": "Browse and manage MongoDB connections — list databases, collections, and more",
   "Author": "flowmongo",
   "Version": "1.0.0",
-  "Language": "python_v2",
+  "Language": "python",
   "Website": "https://github.com/yourusername/FlowMongo",
   "IcoPath": "Images/app.png",
   "ExecuteFileName": "main.py",

@@ -84,7 +84,11 @@ class MongoPlugin:
 
     def _run(self):
         import io
-        stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig")
+        try:
+            # utf-8-sig strips BOM that some launchers (PowerShell) prepend
+            stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig")
+        except AttributeError:
+            stdin = sys.stdin
         for line in stdin:
             line = line.strip()
             if not line:
@@ -101,7 +105,7 @@ class MongoPlugin:
 
     def _dispatch(self, req: dict):
         method = req.get("method", "")
-        params = req.get("parameters", [])
+        params = req.get("parameters") or req.get("params") or []
         rpc_id = req.get("id", 0)
 
         if method == "query":
