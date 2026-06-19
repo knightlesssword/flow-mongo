@@ -262,3 +262,27 @@ class MongoManager:
         if "@" in rest:
             rest = rest.split("@", 1)[1]
         return rest.split("/", 1)[0].split("?", 1)[0]
+
+    @staticmethod
+    def uri_with_db(uri: str, db_name: str) -> str:
+        """Return `uri` with `db_name` as the default-database path segment.
+
+        Compass opens connected to whatever database the URI path names, so this
+        lets us launch it at a chosen namespace. Any existing path/db is replaced
+        and the `?options` query string is preserved. Returns `uri` unchanged if
+        it isn't a recognizable mongodb:// URI.
+        """
+        from urllib.parse import quote
+        base, sep, query = uri.partition("?")
+        m = re.match(r"^(mongodb(?:\+srv)?://)(.*)$", base)
+        if not m:
+            return uri
+        prefix, rest = m.group(1), m.group(2)
+        if "@" in rest:
+            creds, _, hostpath = rest.partition("@")
+            creds += "@"
+        else:
+            creds, hostpath = "", rest
+        hosts = hostpath.split("/", 1)[0]
+        base = f"{prefix}{creds}{hosts}/{quote(db_name, safe='')}"
+        return base + (sep + query if sep else "")

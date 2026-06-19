@@ -239,6 +239,19 @@ class MongoPlugin:
                 ),
             ]
 
+        # Database row context: [name, uri, db]
+        if len(data) == 3:
+            name, uri, db = data[0], data[1], data[2]
+            return [
+                _result(
+                    "Open in Compass here", f"Launch Compass at '{name}'  ›  {db}",
+                    icon="mongo",
+                    method="open_compass_at",
+                    params=[uri, db],
+                    score=100,
+                ),
+            ]
+
         name, uri = data[0], data[1]
         masked = self.manager.mask_uri(uri)
         host = self.manager.host_from_uri(uri)
@@ -618,6 +631,10 @@ class MongoPlugin:
                 return
         # Fall back to the mongodb:// URI scheme (registered by Compass installer)
         os.startfile(uri)
+
+    def open_compass_at(self, uri: str, db: str):
+        """Launch Compass connected with `db` pre-selected as the default database."""
+        self.open_compass(self.manager.uri_with_db(uri, db))
 
     def test_connection_notify(self, name: str, uri: str):
         """Test a connection from context menu — result goes to stderr (Flow log)."""
