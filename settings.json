@@ -1,3 +1,5 @@
 {
-  "connections": {}
+  "connections": {
+    "mylocal": "mongodb://localhost:27017"
+  }
 }

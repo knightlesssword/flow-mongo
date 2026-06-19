@@ -25,6 +25,12 @@ import subprocess
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).parent
+
+# Bundled dependencies (pip install pymongo --target lib/)
+_lib = PLUGIN_DIR / "lib"
+if _lib.exists():
+    sys.path.insert(0, str(_lib))
+
 sys.path.insert(0, str(PLUGIN_DIR))
 
 from mongo_manager import MongoManager
@@ -77,7 +83,9 @@ class MongoPlugin:
     # ------------------------------------------------------------------
 
     def _run(self):
-        for line in sys.stdin:
+        import io
+        stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig")
+        for line in stdin:
             line = line.strip()
             if not line:
                 continue
