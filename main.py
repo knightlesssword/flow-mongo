@@ -79,6 +79,7 @@ def _result(title: str, subtitle: str = "", icon: str = "app",
 class MongoPlugin:
     def __init__(self):
         self.manager = MongoManager(PLUGIN_DIR / "settings.json")
+        self._settings = {}   # populated per-request from the JSON-RPC envelope
         self._run()
 
     # ------------------------------------------------------------------
@@ -127,6 +128,9 @@ class MongoPlugin:
         method = req.get("method", "")
         params = req.get("parameters") or req.get("params") or []
         rpc_id = req.get("id", 0)
+        # Flow sends the user's plugin settings (from SettingsTemplate.yaml) in
+        # every request envelope; keep them for the handlers that need them.
+        self._settings = req.get("settings") or {}
 
         if method == "query":
             results = self.query(params[0] if params else "")
@@ -149,6 +153,14 @@ class MongoPlugin:
     def _send(self, rpc_id, results):
         print(json.dumps({"id": rpc_id, "result": results}))
         sys.stdout.flush()
+
+    def _doc_limit(self) -> int:
+        """How many documents to fetch when browsing (Flow setting, default 50)."""
+        try:
+            n = int(self._settings.get("doc_limit", 50))
+        except (TypeError, ValueError):
+            return 50
+        return max(1, min(n, 1000))
 
     # ------------------------------------------------------------------
     # Query handler — called on every keystroke
@@ -180,7 +192,7 @@ class MongoPlugin:
             db   = parts[1] if len(parts) > 1 else ""
             col  = parts[2] if len(parts) > 2 else ""
             filt = parts[3] if len(parts) > 3 else ""
-            return self._show_documents(name, db, col, filt)
+            return self._show_documents(name, db, col, filt, self._doc_limit())
 
         if text.startswith(":copyuri "):
             return self._confirm_copy_uri(text[9:].strip())
@@ -595,15 +607,16 @@ class MongoPlugin:
         if not uri:
             sys.stderr.write(f"[FlowMongo] unknown connection '{name}'\n")
             return None
+        limit = self._doc_limit()
         try:
-            docs = self.manager.list_documents(uri, db, col, limit=50)
+            docs = self.manager.list_documents(uri, db, col, limit=limit)
         except Exception as exc:
             sys.stderr.write(f"[FlowMongo] document fetch failed: {exc}\n")
             return None
         for doc in docs:
             if self.manager.doc_id_str(doc) == id_str:
                 return doc
-        sys.stderr.write(f"[FlowMongo] _id '{id_str}' not found in first 50\n")
+        sys.stderr.write(f"[FlowMongo] _id '{id_str}' not found in first {limit}\n")
         return None
 
     def copy_document(self, name: str, db: str, col: str, id_str: str):

@@ -1,0 +1,7 @@
+body:
+  - type: input
+    attributes:
+      name: doc_limit
+      label: Document fetch limit
+      description: Max documents loaded when browsing a collection (1-1000). Default 50.
+      defaultValue: "50"
