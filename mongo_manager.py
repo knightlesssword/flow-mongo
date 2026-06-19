@@ -103,37 +103,30 @@ class MongoManager:
         finally:
             client.close()
 
-    def list_collections(self, uri: str, db_name: str, timeout_ms: int = 5000) -> List[str]:
-        key = f"cols:{uri}:{db_name}"
+    def list_collections_with_counts(self, uri: str, db_name: str,
+                                     timeout_ms: int = 5000) -> Dict[str, Optional[int]]:
+        """Map each collection to its estimated document count, using one client.
+
+        Count is None for collections that don't support it (e.g. views).
+        """
+        key = f"colcounts:{uri}:{db_name}"
         hit = self._cache.get(key)
         if hit is not None:
             return hit
         from pymongo import MongoClient
         client = MongoClient(uri, serverSelectionTimeoutMS=timeout_ms)
         try:
-            cols: List[str] = client[db_name].list_collection_names()
-            self._cache.set(key, cols)
-            return cols
+            db = client[db_name]
+            counts: Dict[str, Optional[int]] = {}
+            for col in db.list_collection_names():
+                try:
+                    counts[col] = db[col].estimated_document_count()
+                except Exception:
+                    counts[col] = None
+            self._cache.set(key, counts)
+            return counts
         finally:
             client.close()
-
-    def get_collection_count(self, uri: str, db_name: str, col_name: str,
-                             timeout_ms: int = 5000) -> Optional[int]:
-        key = f"count:{uri}:{db_name}:{col_name}"
-        hit = self._cache.get(key)
-        if hit is not None:
-            return hit
-        try:
-            from pymongo import MongoClient
-            client = MongoClient(uri, serverSelectionTimeoutMS=timeout_ms)
-            try:
-                count: int = client[db_name][col_name].estimated_document_count()
-                self._cache.set(key, count)
-                return count
-            finally:
-                client.close()
-        except Exception:
-            return None
 
     def list_documents(self, uri: str, db_name: str, col_name: str,
                        limit: int = 50, timeout_ms: int = 5000) -> List[dict]:

@@ -394,18 +394,17 @@ class MongoPlugin:
         )
 
         try:
-            cols = self.manager.list_collections(uri, db)
+            counts = self.manager.list_collections_with_counts(uri, db)
         except Exception as exc:
             return [back, _result("Failed to list collections", str(exc)[:100], icon="error", score=0)]
 
         filt_l = filt.lower()
         results = [back]
-        for col in sorted(cols):
+        for col in sorted(counts):
             if filt_l and filt_l not in col.lower():
                 continue
 
-            # Try to show document count from cache (non-blocking — only shows if already cached)
-            count = self.manager.get_collection_count(uri, db, col)
+            count = counts[col]
             subtitle = f"{name}  ›  {db}  ›  {count:,} docs" if count is not None \
                        else f"{name}  ›  {db}  ›  collection"
 
