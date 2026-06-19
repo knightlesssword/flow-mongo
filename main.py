@@ -182,6 +182,9 @@ class MongoPlugin:
             filt = parts[3] if len(parts) > 3 else ""
             return self._show_documents(name, db, col, filt)
 
+        if text.startswith(":copyuri "):
+            return self._confirm_copy_uri(text[9:].strip())
+
         # User-typed commands
         lower = text.lower()
         if lower.startswith("add "):
@@ -241,11 +244,11 @@ class MongoPlugin:
         host = self.manager.host_from_uri(uri)
         return [
             _result(
-                "Copy Connection String", masked,
+                "Copy Connection String", f"{masked}  —  includes password, asks to confirm",
                 icon="copy",
-                method="copy_to_clipboard",
-                params=[uri],
-                score=100,
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"mg :copyuri {name} ", True],
+                score=100, no_hide=True,
             ),
             _result(
                 "Copy connection name", name,
@@ -323,6 +326,21 @@ class MongoPlugin:
             icon="add", score=5,
         ))
         return results
+
+    def _confirm_copy_uri(self, name: str) -> list:
+        conns = self.manager.get_connections()
+        if name not in conns:
+            return [_result(f"Unknown connection '{name}'", "", icon="error")]
+        return [
+            _result(
+                f"⚠  Copy URI for '{name}' WITH credentials",
+                "Press Enter to copy the full connection string (includes password)  ›  Esc to cancel",
+                icon="copy",
+                method="copy_to_clipboard",
+                params=[conns[name]],
+                score=100,
+            ),
+        ]
 
     def _show_databases(self, name: str, filt: str = "") -> list:
         conns = self.manager.get_connections()
