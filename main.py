@@ -250,6 +250,9 @@ class MongoPlugin:
         if lower == "recent" or lower.startswith("recent "):
             return self._show_recent(text[6:].strip())
 
+        if lower == "q" or lower.startswith("q "):
+            return self._show_queries(text[2:].strip() if lower.startswith("q ") else "")
+
         # Default: filter & list saved connections
         return self._show_connections(text)
 
@@ -260,6 +263,19 @@ class MongoPlugin:
     def context_menu(self, data: list) -> list:
         if not data or len(data) < 2:
             return []
+
+        # Saved query row: ["q", qname]
+        if data[0] == "q":
+            qname = data[1]
+            return [
+                _result(
+                    f"Remove query '{qname}'", "Delete this saved query permanently",
+                    icon="remove",
+                    method="remove_query",
+                    params=[qname],
+                    score=100,
+                ),
+            ]
 
         # Document row context: [name, db, col, id_str]
         if len(data) >= 4:
@@ -484,6 +500,115 @@ class MongoPlugin:
                     icon="collection", score=0,
                 ))
         return results
+
+    def _show_queries(self, rest: str = "") -> list:
+        """Handle all 'q ...' sub-commands and the query list view."""
+        kw = self._action_keyword()
+        rest_l = rest.lower()
+
+        if rest_l.startswith("save "):
+            return self._cmd_q_save(rest[5:])
+        if rest_l.startswith("remove "):
+            return self._cmd_q_remove(rest[7:].strip())
+
+        # List / filter saved queries
+        back = _result(
+            "<- All connections", "Return to connection list",
+            icon="back",
+            method="Flow.Launcher.ChangeQuery",
+            params=[f"{kw} ", True],
+            score=120, no_hide=True,
+        )
+        queries = self.manager.get_queries()
+        conns = self.manager.get_connections()
+        filt_l = rest.lower()
+        results = [back]
+        score = 100
+        for q in queries:
+            qname = q.get("name", "")
+            conn = q.get("conn", "")
+            db = q.get("db", "")
+            col = q.get("col", "")
+            fstr = q.get("filter", "")
+            if conn not in conns:
+                continue  # orphaned -- connection was removed
+            if filt_l and filt_l not in qname.lower():
+                continue
+            subtitle = f"{conn}  /  {db}  /  {col}  --  {fstr}"
+            results.append(_result(
+                qname, subtitle,
+                icon="collection",
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"{kw} :doc {conn} {db} {col} {fstr} ", True],
+                context=["q", qname],
+                score=score, no_hide=True,
+            ))
+            score -= 1
+
+        if len(results) == 1:
+            if filt_l:
+                results.append(_result(f"No saved queries match '{rest}'", "", icon="error", score=0))
+            else:
+                results.append(_result(
+                    "No saved queries yet",
+                    f"Browse a collection with a filter, then click 'Save as query...' at the bottom",
+                    icon="add", score=0,
+                ))
+        else:
+            results.append(_result(
+                f"{kw} q remove <name>", "Remove a saved query",
+                icon="remove", score=0,
+            ))
+        return results
+
+    def _cmd_q_save(self, text: str) -> list:
+        """Handle 'mg q save <name> <conn> <db> <col> <filter>'."""
+        kw = self._action_keyword()
+        parts = text.strip().split(" ", 4)
+        if len(parts) < 4 or not parts[0].strip():
+            return [_result(
+                f"{kw} q save <name> <conn> <db> <col> <filter>",
+                "Type a name for this query",
+                icon="add", score=100,
+            )]
+        qname, conn, db, col = parts[0], parts[1], parts[2], parts[3]
+        fstr = parts[4].strip() if len(parts) > 4 else ""
+        if not fstr:
+            return [_result(
+                "No filter specified", "A saved query needs a filter expression",
+                icon="error", score=100,
+            )]
+        conns = self.manager.get_connections()
+        if conn not in conns:
+            return [_result(f"Unknown connection '{conn}'", "", icon="error", score=100)]
+        return [_result(
+            f"Save query '{qname}'",
+            f"{conn}  /  {db}  /  {col}  --  {fstr}",
+            icon="add",
+            method="save_query",
+            params=[qname, conn, db, col, fstr],
+            score=100,
+        )]
+
+    def _cmd_q_remove(self, name: str) -> list:
+        kw = self._action_keyword()
+        if not name:
+            return [_result(f"{kw} q remove <name>", "Type the query name to remove",
+                            icon="remove", score=100)]
+        queries = self.manager.get_queries()
+        matches = [q["name"] for q in queries if name.lower() in q["name"].lower()]
+        if not matches:
+            return [_result(f"No saved query matching '{name}'", "", icon="error", score=0)]
+        return [
+            _result(
+                f"Remove query '{m}'", "Press Enter to permanently delete",
+                icon="remove",
+                method="remove_query",
+                params=[m],
+                score=100,
+            )
+            for m in matches
+        ]
 
     def _show_databases(self, name: str, filt: str = "") -> list:
         conns = self.manager.get_connections()
@@ -741,6 +866,18 @@ class MongoPlugin:
             params=[f"{kw} :doc {name} {db} {col} {new_filt} ", True],
             score=1, no_hide=True,
         ))
+
+        # Save-as-query shortcut -- only when there's a real filter in play
+        if base.strip():
+            results.append(_result(
+                "Save as query...",
+                f"Saves '{base.strip()}' on {name}/{db}/{col} -- type a name after saving",
+                icon="add",
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"{kw} q save  {name} {db} {col} {base.strip()} ", True],
+                score=0, no_hide=True,
+            ))
+
         return results
 
     # ------------------------------------------------------------------
@@ -868,6 +1005,12 @@ class MongoPlugin:
     def set_tag(self, name: str, tag: str = ""):
         """Set or clear a connection's color/emoji tag; shows on the next query."""
         self.manager.set_tag(name, tag)
+
+    def save_query(self, qname: str, conn: str, db: str, col: str, filter_str: str):
+        self.manager.save_query(qname, conn, db, col, filter_str)
+
+    def remove_query(self, qname: str):
+        self.manager.remove_query(qname)
 
     def copy_to_clipboard(self, text: str):
         """Copy text to Windows clipboard via PowerShell (stdin-safe, no injection risk)."""

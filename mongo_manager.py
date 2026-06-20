@@ -73,6 +73,9 @@ class MongoManager:
         recent = data.get("recent")
         if recent:
             data["recent"] = [e for e in recent if not (e and e[0] == name)]
+        queries = data.get("queries")
+        if queries:
+            data["queries"] = [q for q in queries if q.get("conn") != name]
         self._save(data)
 
     # ------------------------------------------------------------------
@@ -208,6 +211,28 @@ class MongoManager:
             return info
         finally:
             client.close()
+
+    # ------------------------------------------------------------------
+    # Saved queries
+    # ------------------------------------------------------------------
+
+    def get_queries(self) -> List[dict]:
+        """List of saved queries, most-recently saved first."""
+        return self._load().get("queries", [])
+
+    def save_query(self, qname: str, conn: str, db: str, col: str, filter_str: str):
+        """Upsert a saved query by name (replaces existing with the same name)."""
+        data = self._load()
+        queries = [q for q in data.get("queries", []) if q.get("name") != qname]
+        queries.insert(0, {"name": qname, "conn": conn, "db": db, "col": col,
+                           "filter": filter_str})
+        data["queries"] = queries
+        self._save(data)
+
+    def remove_query(self, qname: str):
+        data = self._load()
+        data["queries"] = [q for q in data.get("queries", []) if q.get("name") != qname]
+        self._save(data)
 
     def find_document_by_id(self, uri: str, db_name: str, col_name: str,
                             id_value, timeout_ms: int = 5000) -> Optional[dict]:
