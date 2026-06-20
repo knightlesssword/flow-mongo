@@ -401,22 +401,40 @@ class MongoPlugin:
     # View helpers
     # ------------------------------------------------------------------
 
+    def _command_hints(self) -> list:
+        """Ordered list of (cmd_keyword, display_title, subtitle, icon) for discovery rows."""
+        kw = self._action_keyword()
+        return [
+            ("add",    f"{kw} add <name> <uri>",   "Save a new connection",               "add"),
+            ("remove", f"{kw} remove <name>",       "Remove a saved connection",           "remove"),
+            ("test",   f"{kw} test <name>",         "Ping a connection",                   "test"),
+            ("tag",    f"{kw} tag <name> <emoji>",  "Set a color/emoji tag on a connection","mongo"),
+            ("recent", f"{kw} recent",              "Jump to recently opened namespaces",  "back"),
+            ("q",      f"{kw} q",                   "List / run saved queries",            "collection"),
+        ]
+
     def _show_connections(self, filt: str = "") -> list:
+        kw = self._action_keyword()
         conns = self.manager.get_connections()
+        hints = self._command_hints()
+
         if not conns:
-            return [
-                _result(
-                    "No connections saved",
-                    f"Type:  {self._action_keyword()} add <name> <connection-uri>",
-                    icon="add", score=0,
-                )
-            ]
+            results = [_result(
+                "No connections saved",
+                f"Type:  {kw} add <name> <connection-uri>",
+                icon="add", score=10,
+            )]
+            for i, (cmd, title, sub, icon) in enumerate(hints):
+                results.append(_result(title, sub, icon=icon,
+                    method="Flow.Launcher.ChangeQuery",
+                    params=[f"{kw} {cmd} ", True],
+                    score=5 - i, no_hide=True,
+                ))
+            return results
 
         filt_l = filt.lower()
         pinned = set(self.manager.get_pinned())
         tags = self.manager.get_tags()
-        # Pinned connections first (then alphabetical within each group), so they
-        # also win Flow's score-based ordering via the higher score below.
         ordered = sorted(conns.items(), key=lambda kv: (kv[0] not in pinned, kv[0].lower()))
         results = []
         for name, uri in ordered:
@@ -424,25 +442,38 @@ class MongoPlugin:
                 continue
             masked = self.manager.mask_uri(uri)
             is_pin = name in pinned
-            # Title prefix: pin marker then color tag, e.g. "📌 🔴 prod".
             prefix = ("📌 " if is_pin else "") + (f"{tags[name]} " if tags.get(name) else "")
             results.append(_result(
                 f"{prefix}{name}", masked,
                 icon="mongo",
                 method="Flow.Launcher.ChangeQuery",
-                params=[f"{self._action_keyword()} :db {name} ", True],
+                params=[f"{kw} :db {name} ", True],
                 context=[name, uri],
                 score=200 if is_pin else 100,
                 no_hide=True,
             ))
 
         if not results:
+            # filt matches no connection -- check if it's a command prefix
+            cmd_matches = [(cmd, title, sub, icon) for cmd, title, sub, icon in hints
+                           if cmd.startswith(filt_l)]
+            if cmd_matches:
+                return [
+                    _result(title, sub, icon=icon,
+                        method="Flow.Launcher.ChangeQuery",
+                        params=[f"{kw} {cmd} ", True],
+                        score=100 - i, no_hide=True)
+                    for i, (cmd, title, sub, icon) in enumerate(cmd_matches)
+                ]
             return [_result(f"No connections match '{filt}'", "", icon="error", score=0)]
 
-        results.append(_result(
-            f"{self._action_keyword()} add <name> <uri>", "Add a new connection",
-            icon="add", score=5,
-        ))
+        # Append command hints at the bottom of the connection list
+        for i, (cmd, title, sub, icon) in enumerate(hints):
+            results.append(_result(title, sub, icon=icon,
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"{kw} {cmd} ", True],
+                score=5 - i, no_hide=True,
+            ))
         return results
 
     def _confirm_copy_uri(self, name: str) -> list:
@@ -983,10 +1014,41 @@ class MongoPlugin:
                 f"Tag '{name}'  {tag}", "Press Enter to apply this tag",
                 icon="mongo", method="set_tag", params=[name, tag], score=100,
             )]
-        return [_result(
-            f"Clear tag for '{name}'", "Press Enter to remove its color/emoji tag",
-            icon="mongo", method="set_tag", params=[name, ""], score=100,
-        )]
+
+        # Name resolved, no emoji typed -- show preset palette + custom emoji hint
+        kw = self._action_keyword()
+        cur_tag = self.manager.get_tag(name)
+        preset_emojis = {e for _, e in _TAG_PRESETS}
+        results = []
+
+        # If there's a non-preset active tag, show a clear row first
+        if cur_tag and cur_tag not in preset_emojis:
+            results.append(_result(
+                f"Clear custom tag  '{cur_tag}'",
+                f"Remove tag from '{name}'",
+                icon="mongo", method="set_tag", params=[name, ""], score=105,
+            ))
+
+        for i, (label, emoji) in enumerate(_TAG_PRESETS):
+            active = emoji == cur_tag
+            results.append(_result(
+                f"{emoji}  {label}" + ("  (active)" if active else ""),
+                f"Remove tag from '{name}'" if active else f"Tag '{name}' as {label.lower()}",
+                icon="mongo",
+                method="set_tag",
+                params=[name, "" if active else emoji],
+                score=100 - i,
+            ))
+
+        results.append(_result(
+            f"Custom:  {kw} tag {name} <emoji>",
+            "Type any emoji or text after the connection name",
+            icon="mongo",
+            method="Flow.Launcher.ChangeQuery",
+            params=[f"{kw} tag {name} ", True],
+            score=90, no_hide=True,
+        ))
+        return results
 
     # ------------------------------------------------------------------
     # Action callbacks — invoked by Flow when user selects a result
