@@ -301,7 +301,17 @@ class MongoPlugin:
         name, uri = data[0], data[1]
         masked = self.manager.mask_uri(uri)
         host = self.manager.host_from_uri(uri)
+        pinned = self.manager.is_pinned(name)
         return [
+            _result(
+                "Unpin from top" if pinned else "Pin to top",
+                f"'{name}' is pinned — Enter to unpin" if pinned
+                else f"Keep '{name}' at the top of the connection list",
+                icon="mongo",
+                method="toggle_pin",
+                params=[name],
+                score=105,
+            ),
             _result(
                 "Copy Connection String", f"{masked}  —  includes password, asks to confirm",
                 icon="copy",
@@ -362,18 +372,23 @@ class MongoPlugin:
             ]
 
         filt_l = filt.lower()
+        pinned = set(self.manager.get_pinned())
+        # Pinned connections first (then alphabetical within each group), so they
+        # also win Flow's score-based ordering via the higher score below.
+        ordered = sorted(conns.items(), key=lambda kv: (kv[0] not in pinned, kv[0].lower()))
         results = []
-        for name, uri in sorted(conns.items()):
+        for name, uri in ordered:
             if filt_l and filt_l not in name.lower():
                 continue
             masked = self.manager.mask_uri(uri)
+            is_pin = name in pinned
             results.append(_result(
-                name, masked,
+                f"📌 {name}" if is_pin else name, masked,
                 icon="mongo",
                 method="Flow.Launcher.ChangeQuery",
                 params=[f"{self._action_keyword()} :db {name} ", True],
                 context=[name, uri],
-                score=100,
+                score=200 if is_pin else 100,
                 no_hide=True,
             ))
 
@@ -614,6 +629,10 @@ class MongoPlugin:
 
     def remove_connection(self, name: str):
         self.manager.remove_connection(name)
+
+    def toggle_pin(self, name: str):
+        """Flip a connection's pinned state; reorders on the next query."""
+        self.manager.set_pinned(name, not self.manager.is_pinned(name))
 
     def copy_to_clipboard(self, text: str):
         """Copy text to Windows clipboard via PowerShell (stdin-safe, no injection risk)."""

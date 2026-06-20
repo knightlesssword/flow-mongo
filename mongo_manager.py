@@ -66,6 +66,29 @@ class MongoManager:
     def remove_connection(self, name: str):
         data = self._load()
         data.get("connections", {}).pop(name, None)
+        pinned = data.get("pinned")
+        if pinned and name in pinned:
+            pinned.remove(name)
+        self._save(data)
+
+    # ------------------------------------------------------------------
+    # Pinned (favorite) connections
+    # ------------------------------------------------------------------
+
+    def get_pinned(self) -> List[str]:
+        """Names of connections the user pinned to the top, in pin order."""
+        return self._load().get("pinned", [])
+
+    def is_pinned(self, name: str) -> bool:
+        return name in self._load().get("pinned", [])
+
+    def set_pinned(self, name: str, pinned: bool):
+        data = self._load()
+        lst = data.setdefault("pinned", [])
+        if pinned and name not in lst:
+            lst.append(name)
+        elif not pinned and name in lst:
+            lst.remove(name)
         self._save(data)
 
     # ------------------------------------------------------------------
