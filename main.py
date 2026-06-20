@@ -584,8 +584,24 @@ class MongoPlugin:
             score=110, no_hide=True,
         )
 
+        # Detect a server-side MongoDB query: filter starts with '{'
+        mongo_query = None
+        text_filter = filt
+        if filt.lstrip().startswith("{"):
+            try:
+                mongo_query = json.loads(filt.strip())
+                if not isinstance(mongo_query, dict):
+                    raise ValueError("filter must be a JSON object")
+                text_filter = ""   # server-side query — no further text match needed
+            except (json.JSONDecodeError, ValueError) as exc:
+                return [back, _result(
+                    "Invalid filter JSON", str(exc)[:120],
+                    icon="error", score=100,
+                )]
+
         try:
-            docs = self.manager.list_documents(uri, db, col, limit=limit)
+            docs = self.manager.list_documents(uri, db, col, limit=limit,
+                                               query=mongo_query)
         except Exception as exc:
             return [back, _result("Failed to load documents", str(exc)[:100], icon="error", score=0)]
 
@@ -593,9 +609,11 @@ class MongoPlugin:
         self.manager.record_recent(name, db, col)
 
         if not docs:
-            return [back, _result(f"'{col}' is empty", "No documents to show", icon="error", score=0)]
+            empty_msg = (f"No documents match {filt}" if mongo_query is not None
+                         else f"'{col}' is empty")
+            return [back, _result(empty_msg, "No documents to show", icon="error", score=0)]
 
-        filt_l = filt.lower()
+        filt_l = text_filter.lower()
         results = [back]
         for doc in docs:
             id_str = self.manager.doc_id_str(doc)
@@ -618,7 +636,7 @@ class MongoPlugin:
         elif len(docs) >= limit:
             results.append(_result(
                 f"Showing first {limit} documents",
-                f"{name}  ›  {db}  ›  {col}  —  refine with a filter to narrow results",
+                f"{name}  ›  {db}  ›  {col}  —  type {{…}} for a server-side filter",
                 icon="collection", score=1,
             ))
         return results

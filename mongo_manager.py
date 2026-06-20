@@ -210,16 +210,22 @@ class MongoManager:
             client.close()
 
     def list_documents(self, uri: str, db_name: str, col_name: str,
-                       limit: int = 50, timeout_ms: int = 5000) -> List[dict]:
-        """Fetch up to `limit` documents from a collection (cached for the TTL)."""
-        key = f"docs:{uri}:{db_name}:{col_name}:{limit}"
+                       limit: int = 50, timeout_ms: int = 5000,
+                       query: dict = None) -> List[dict]:
+        """Fetch up to `limit` documents from a collection (cached for the TTL).
+
+        `query` is a MongoDB filter dict; None / {} means fetch all documents.
+        """
+        q = query or {}
+        import json as _json
+        key = f"docs:{uri}:{db_name}:{col_name}:{limit}:{_json.dumps(q, sort_keys=True)}"
         hit = self._cache.get(key)
         if hit is not None:
             return hit
         from pymongo import MongoClient
         client = MongoClient(uri, serverSelectionTimeoutMS=timeout_ms)
         try:
-            docs: List[dict] = list(client[db_name][col_name].find().limit(limit))
+            docs: List[dict] = list(client[db_name][col_name].find(q).limit(limit))
             self._cache.set(key, docs)
             return docs
         finally:
