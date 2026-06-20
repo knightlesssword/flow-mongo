@@ -209,6 +209,16 @@ class MongoManager:
         finally:
             client.close()
 
+    def find_document_by_id(self, uri: str, db_name: str, col_name: str,
+                            id_value, timeout_ms: int = 5000) -> Optional[dict]:
+        """Fetch exactly one document by its _id value. Returns None if not found."""
+        from pymongo import MongoClient
+        client = MongoClient(uri, serverSelectionTimeoutMS=timeout_ms)
+        try:
+            return client[db_name][col_name].find_one({"_id": id_value})
+        finally:
+            client.close()
+
     def list_documents(self, uri: str, db_name: str, col_name: str,
                        limit: int = 50, timeout_ms: int = 5000,
                        query: dict = None) -> List[dict]:
@@ -234,6 +244,29 @@ class MongoManager:
     # ------------------------------------------------------------------
     # Document rendering helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def parse_id_candidate(text: str):
+        """Try to parse `text` as a typed _id value.
+
+        Returns (parsed_value, True) on success, (None, False) if not recognized.
+        Recognized forms:
+          - 24 hex chars          → ObjectId
+          - "quoted string"       → str (inner value)
+          - bare integer          → int
+        """
+        text = text.strip()
+        if len(text) == 24 and all(c in "0123456789abcdefABCDEF" for c in text):
+            try:
+                from bson import ObjectId
+                return ObjectId(text), True
+            except Exception:
+                pass
+        if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+            return text[1:-1], True
+        if text.lstrip("-").isdigit():
+            return int(text), True
+        return None, False
 
     @staticmethod
     def doc_id_str(doc: dict) -> str:

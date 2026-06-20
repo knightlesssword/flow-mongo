@@ -584,6 +584,28 @@ class MongoPlugin:
             score=110, no_hide=True,
         )
 
+        # Detect a direct _id lookup: 24-hex ObjectId, "quoted string", or integer
+        id_value, is_id = self.manager.parse_id_candidate(filt)
+        if is_id:
+            try:
+                doc = self.manager.find_document_by_id(uri, db, col, id_value)
+            except Exception as exc:
+                return [back, _result("_id lookup failed", str(exc)[:100], icon="error", score=0)]
+            self.manager.record_recent(name, db, col)
+            if doc is None:
+                return [back, _result(f"No document with _id {filt.strip()}", "",
+                                      icon="error", score=0)]
+            id_str = self.manager.doc_id_str(doc)
+            preview = self.manager.summarize_document(doc)
+            return [
+                back,
+                _result(id_str, preview, icon="collection",
+                        method="copy_document",
+                        params=[name, db, col, id_str],
+                        context=[name, db, col, id_str],
+                        score=100),
+            ]
+
         # Detect a server-side MongoDB query: filter starts with '{'
         mongo_query = None
         text_filter = filt
