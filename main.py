@@ -8,6 +8,8 @@ settings, so all examples below follow whatever you renamed it to):
   mg add <name> <uri>      Save a new connection  (names must not contain spaces)
   mg remove <name>         Remove a saved connection
   mg test <name>           Ping a connection and show result inline
+  mg tag <name> <emoji>    Tag a connection (omit emoji to clear)
+  mg recent                Jump back to a recently opened namespace
 
 Navigation (set automatically when you select a result):
   mg :db <name>                  Browse databases for a connection
@@ -245,6 +247,8 @@ class MongoPlugin:
             return self._cmd_test(text[5:].strip())
         if lower.startswith("tag "):
             return self._cmd_tag(text[4:].strip())
+        if lower == "recent" or lower.startswith("recent "):
+            return self._show_recent(text[6:].strip())
 
         # Default: filter & list saved connections
         return self._show_connections(text)
@@ -440,6 +444,47 @@ class MongoPlugin:
             ),
         ]
 
+    def _show_recent(self, filt: str = "") -> list:
+        back = _result(
+            "← All connections", "Return to connection list",
+            icon="back",
+            method="Flow.Launcher.ChangeQuery",
+            params=[f"{self._action_keyword()} ", True],
+            score=120, no_hide=True,
+        )
+        conns = self.manager.get_connections()
+        filt_l = filt.lower()
+        results = [back]
+        score = 100
+        for entry in self.manager.get_recent():
+            if len(entry) != 3:
+                continue
+            name, db, col = entry
+            if name not in conns:
+                continue  # connection was removed — skip the dead link
+            crumb = f"{name}  ›  {db}  ›  {col}"
+            if filt_l and filt_l not in crumb.lower():
+                continue
+            results.append(_result(
+                crumb, "Jump to these documents",
+                icon="collection",
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"{self._action_keyword()} :doc {name} {db} {col} ", True],
+                score=score, no_hide=True,
+            ))
+            score -= 1
+
+        if len(results) == 1:
+            if filt:
+                results.append(_result(f"No recent namespaces match '{filt}'", "", icon="error", score=0))
+            else:
+                results.append(_result(
+                    "No recent namespaces yet",
+                    "Browse a collection's documents and it'll appear here",
+                    icon="collection", score=0,
+                ))
+        return results
+
     def _show_databases(self, name: str, filt: str = "") -> list:
         conns = self.manager.get_connections()
         if name not in conns:
@@ -543,6 +588,9 @@ class MongoPlugin:
             docs = self.manager.list_documents(uri, db, col, limit=limit)
         except Exception as exc:
             return [back, _result("Failed to load documents", str(exc)[:100], icon="error", score=0)]
+
+        # Reaching a valid document view = "opened this namespace" (even if empty).
+        self.manager.record_recent(name, db, col)
 
         if not docs:
             return [back, _result(f"'{col}' is empty", "No documents to show", icon="error", score=0)]

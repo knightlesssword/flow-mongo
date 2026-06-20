@@ -70,6 +70,9 @@ class MongoManager:
         if pinned and name in pinned:
             pinned.remove(name)
         data.get("tags", {}).pop(name, None)
+        recent = data.get("recent")
+        if recent:
+            data["recent"] = [e for e in recent if not (e and e[0] == name)]
         self._save(data)
 
     # ------------------------------------------------------------------
@@ -112,6 +115,30 @@ class MongoManager:
             tags[name] = tag
         else:
             tags.pop(name, None)
+        self._save(data)
+
+    # ------------------------------------------------------------------
+    # Recently opened namespaces (connection / db / collection)
+    # ------------------------------------------------------------------
+
+    def get_recent(self) -> List[List[str]]:
+        """Recently opened [name, db, col] namespaces, most-recent first."""
+        return self._load().get("recent", [])
+
+    def record_recent(self, name: str, db: str, col: str, limit: int = 10):
+        """Move a namespace to the front of the recent list (deduped, capped).
+
+        Skips the write when the namespace is already most-recent, so re-querying
+        the same document view on each keystroke doesn't rewrite settings.json.
+        """
+        entry = [name, db, col]
+        data = self._load()
+        lst = data.get("recent", [])
+        if lst and lst[0] == entry:
+            return
+        lst = [e for e in lst if e != entry]
+        lst.insert(0, entry)
+        data["recent"] = lst[:limit]
         self._save(data)
 
     # ------------------------------------------------------------------
