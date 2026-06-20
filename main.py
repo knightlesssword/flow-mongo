@@ -65,6 +65,10 @@ _ICO = {
 # Methods that must not be dispatched as plugin action callbacks
 _RESERVED = {"query", "context_menu", "initialize"}
 
+# Preset color tags offered in the right-click palette: (label, emoji).
+# The `mg tag` command can set any emoji/text; this is just the quick-pick set.
+_TAG_PRESETS = [("Red", "🔴"), ("Green", "🟢"), ("Yellow", "🟡"), ("Blue", "🔵")]
+
 
 def _result(title: str, subtitle: str = "", icon: str = "app",
             method: str = None, params: list = None,
@@ -239,6 +243,8 @@ class MongoPlugin:
             return self._cmd_remove(text[7:].strip())
         if lower.startswith("test "):
             return self._cmd_test(text[5:].strip())
+        if lower.startswith("tag "):
+            return self._cmd_tag(text[4:].strip())
 
         # Default: filter & list saved connections
         return self._show_connections(text)
@@ -302,6 +308,20 @@ class MongoPlugin:
         masked = self.manager.mask_uri(uri)
         host = self.manager.host_from_uri(uri)
         pinned = self.manager.is_pinned(name)
+        cur_tag = self.manager.get_tag(name)
+        # Quick-pick color palette; clicking the active color (✓) clears it.
+        palette = [
+            _result(
+                f"{emoji}  {label}" + ("  ✓" if emoji == cur_tag else ""),
+                f"Clear tag from '{name}'" if emoji == cur_tag
+                else f"Tag '{name}' {label.lower()}",
+                icon="mongo",
+                method="set_tag",
+                params=[name, "" if emoji == cur_tag else emoji],
+                score=score,
+            )
+            for (label, emoji), score in zip(_TAG_PRESETS, (109, 108, 107, 106))
+        ]
         return [
             _result(
                 "Unpin from top" if pinned else "Pin to top",
@@ -310,8 +330,9 @@ class MongoPlugin:
                 icon="mongo",
                 method="toggle_pin",
                 params=[name],
-                score=105,
+                score=110,
             ),
+            *palette,
             _result(
                 "Copy Connection String", f"{masked}  —  includes password, asks to confirm",
                 icon="copy",
@@ -373,6 +394,7 @@ class MongoPlugin:
 
         filt_l = filt.lower()
         pinned = set(self.manager.get_pinned())
+        tags = self.manager.get_tags()
         # Pinned connections first (then alphabetical within each group), so they
         # also win Flow's score-based ordering via the higher score below.
         ordered = sorted(conns.items(), key=lambda kv: (kv[0] not in pinned, kv[0].lower()))
@@ -382,8 +404,10 @@ class MongoPlugin:
                 continue
             masked = self.manager.mask_uri(uri)
             is_pin = name in pinned
+            # Title prefix: pin marker then color tag, e.g. "📌 🔴 prod".
+            prefix = ("📌 " if is_pin else "") + (f"{tags[name]} " if tags.get(name) else "")
             results.append(_result(
-                f"📌 {name}" if is_pin else name, masked,
+                f"{prefix}{name}", masked,
                 icon="mongo",
                 method="Flow.Launcher.ChangeQuery",
                 params=[f"{self._action_keyword()} :db {name} ", True],
@@ -620,6 +644,45 @@ class MongoPlugin:
         status = "✓  Connected" if ok else "✗  Failed"
         return [_result(f"{status}  —  {name}", msg, icon=icon, score=100)]
 
+    def _cmd_tag(self, text: str) -> list:
+        parts = text.split(" ", 1)
+        name = parts[0].strip() if parts else ""
+        tag = parts[1].strip() if len(parts) > 1 else ""
+        if not name:
+            return [_result(
+                f"{self._action_keyword()} tag <name> <emoji>",
+                "Set a color/emoji tag for a connection; omit the emoji to clear it",
+                icon="mongo", score=100,
+            )]
+        conns = self.manager.get_connections()
+        # Resolve the name: exact, else a single partial match.
+        if name not in conns:
+            matches = [n for n in conns if name.lower() in n.lower()]
+            if not matches:
+                return [_result(f"No connection matching '{name}'", "", icon="error", score=0)]
+            if len(matches) > 1:
+                return [
+                    _result(
+                        f"Tag '{m}'  {tag}".rstrip(),
+                        "Press Enter to apply" if tag else "Press Enter to clear its tag",
+                        icon="mongo",
+                        method="set_tag",
+                        params=[m, tag],
+                        score=100,
+                    )
+                    for m in sorted(matches)
+                ]
+            name = matches[0]
+        if tag:
+            return [_result(
+                f"Tag '{name}'  {tag}", "Press Enter to apply this tag",
+                icon="mongo", method="set_tag", params=[name, tag], score=100,
+            )]
+        return [_result(
+            f"Clear tag for '{name}'", "Press Enter to remove its color/emoji tag",
+            icon="mongo", method="set_tag", params=[name, ""], score=100,
+        )]
+
     # ------------------------------------------------------------------
     # Action callbacks — invoked by Flow when user selects a result
     # ------------------------------------------------------------------
@@ -633,6 +696,10 @@ class MongoPlugin:
     def toggle_pin(self, name: str):
         """Flip a connection's pinned state; reorders on the next query."""
         self.manager.set_pinned(name, not self.manager.is_pinned(name))
+
+    def set_tag(self, name: str, tag: str = ""):
+        """Set or clear a connection's color/emoji tag; shows on the next query."""
+        self.manager.set_tag(name, tag)
 
     def copy_to_clipboard(self, text: str):
         """Copy text to Windows clipboard via PowerShell (stdin-safe, no injection risk)."""

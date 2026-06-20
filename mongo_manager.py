@@ -69,6 +69,7 @@ class MongoManager:
         pinned = data.get("pinned")
         if pinned and name in pinned:
             pinned.remove(name)
+        data.get("tags", {}).pop(name, None)
         self._save(data)
 
     # ------------------------------------------------------------------
@@ -89,6 +90,28 @@ class MongoManager:
             lst.append(name)
         elif not pinned and name in lst:
             lst.remove(name)
+        self._save(data)
+
+    # ------------------------------------------------------------------
+    # Per-connection color / emoji tags
+    # ------------------------------------------------------------------
+
+    def get_tags(self) -> Dict[str, str]:
+        """Map of connection name → tag (emoji/short text); missing = untagged."""
+        return self._load().get("tags", {})
+
+    def get_tag(self, name: str) -> str:
+        return self._load().get("tags", {}).get(name, "")
+
+    def set_tag(self, name: str, tag: str):
+        """Set a connection's tag; an empty/blank tag clears it."""
+        data = self._load()
+        tags = data.setdefault("tags", {})
+        tag = (tag or "").strip()
+        if tag:
+            tags[name] = tag
+        else:
+            tags.pop(name, None)
         self._save(data)
 
     # ------------------------------------------------------------------
