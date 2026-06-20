@@ -584,6 +584,35 @@ class MongoPlugin:
             score=110, no_hide=True,
         )
 
+        # Parse |skip=N and |sort=N suffixes (order matters: sort last, skip first)
+        skip = 0
+        if "|skip=" in filt:
+            filt, _, skip_tok = filt.rpartition("|skip=")
+            filt = filt.rstrip()
+            # sort suffix may be tucked inside skip_tok if both present
+            if "|sort=" in skip_tok:
+                skip_tok, _, sort_remainder = skip_tok.partition("|sort=")
+            else:
+                sort_remainder = None
+            try:
+                skip = max(0, int(skip_tok.strip()))
+            except ValueError:
+                skip = 0
+            # re-attach sort suffix if it was after skip
+            if sort_remainder is not None:
+                filt = filt + "|sort=" + sort_remainder
+
+        sort_dir = None
+        if "|sort=" in filt:
+            filt, _, sort_tok = filt.rpartition("|sort=")
+            filt = filt.rstrip()
+            try:
+                sort_dir = int(sort_tok.strip())
+                if sort_dir not in (-1, 1):
+                    sort_dir = None
+            except ValueError:
+                sort_dir = None
+
         # Detect a direct _id lookup: 24-hex ObjectId, "quoted string", or integer
         id_value, is_id = self.manager.parse_id_candidate(filt)
         if is_id:
@@ -623,7 +652,8 @@ class MongoPlugin:
 
         try:
             docs = self.manager.list_documents(uri, db, col, limit=limit,
-                                               query=mongo_query)
+                                               query=mongo_query, sort_dir=sort_dir,
+                                               skip=skip)
         except Exception as exc:
             return [back, _result("Failed to load documents", str(exc)[:100], icon="error", score=0)]
 
@@ -657,10 +687,60 @@ class MongoPlugin:
             results.append(_result(f"No documents match '{filt}'", "", icon="error", score=0))
         elif len(docs) >= limit:
             results.append(_result(
-                f"Showing first {limit} documents",
+                f"Showing {skip + 1}-{skip + len(docs)}",
                 f"{name}  ›  {db}  ›  {col}  —  type {{…}} for a server-side filter",
-                icon="collection", score=1,
+                icon="collection", score=3,
             ))
+
+        kw = self._action_keyword()
+        base = filt.rstrip()  # plain filter text, no suffixes
+
+        def _build_filt(new_skip: int) -> str:
+            parts = base
+            if new_skip:
+                parts = f"{parts}|skip={new_skip}".lstrip("|")
+            if sort_dir is not None:
+                parts = f"{parts}|sort={sort_dir}".lstrip("|")
+            return parts.strip()
+
+        # Pagination rows
+        if skip > 0:
+            prev_skip = max(0, skip - limit)
+            results.append(_result(
+                f"<- Page back  (rows {prev_skip + 1}-{prev_skip + limit})",
+                f"{name}  ›  {db}  ›  {col}",
+                icon="back",
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"{kw} :doc {name} {db} {col} {_build_filt(prev_skip)} ", True],
+                score=2, no_hide=True,
+            ))
+        if len(docs) >= limit:
+            next_skip = skip + limit
+            results.append(_result(
+                f"-> Next page  (rows {next_skip + 1}-{next_skip + limit})",
+                f"{name}  ›  {db}  ›  {col}",
+                icon="collection",
+                method="Flow.Launcher.ChangeQuery",
+                params=[f"{kw} :doc {name} {db} {col} {_build_filt(next_skip)} ", True],
+                score=2, no_hide=True,
+            ))
+
+        # Sort toggle
+        if sort_dir == -1:
+            toggle_label = "Sort: newest first (active)"
+            toggle_subtitle = "Click to restore natural order"
+            new_filt = _build_filt(skip).replace(f"|sort={sort_dir}", "").strip()
+        else:
+            toggle_label = "Sort: natural order"
+            toggle_subtitle = "Click to sort by _id descending (newest first)"
+            new_filt = f"{_build_filt(skip)}|sort=-1".lstrip("|")
+        results.append(_result(
+            toggle_label, toggle_subtitle,
+            icon="collection",
+            method="Flow.Launcher.ChangeQuery",
+            params=[f"{kw} :doc {name} {db} {col} {new_filt} ", True],
+            score=1, no_hide=True,
+        ))
         return results
 
     # ------------------------------------------------------------------

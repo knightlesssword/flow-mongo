@@ -221,21 +221,29 @@ class MongoManager:
 
     def list_documents(self, uri: str, db_name: str, col_name: str,
                        limit: int = 50, timeout_ms: int = 5000,
-                       query: dict = None) -> List[dict]:
+                       query: dict = None, sort_dir: int = None,
+                       skip: int = 0) -> List[dict]:
         """Fetch up to `limit` documents from a collection (cached for the TTL).
 
         `query` is a MongoDB filter dict; None / {} means fetch all documents.
+        `sort_dir` is -1 (desc) or 1 (asc) on _id; None = natural order.
+        `skip` is the number of documents to skip (for pagination).
         """
         q = query or {}
         import json as _json
-        key = f"docs:{uri}:{db_name}:{col_name}:{limit}:{_json.dumps(q, sort_keys=True)}"
+        key = f"docs:{uri}:{db_name}:{col_name}:{limit}:{sort_dir}:{skip}:{_json.dumps(q, sort_keys=True)}"
         hit = self._cache.get(key)
         if hit is not None:
             return hit
         from pymongo import MongoClient
         client = MongoClient(uri, serverSelectionTimeoutMS=timeout_ms)
         try:
-            docs: List[dict] = list(client[db_name][col_name].find(q).limit(limit))
+            cursor = client[db_name][col_name].find(q)
+            if sort_dir is not None:
+                cursor = cursor.sort("_id", sort_dir)
+            if skip:
+                cursor = cursor.skip(skip)
+            docs: List[dict] = list(cursor.limit(limit))
             self._cache.set(key, docs)
             return docs
         finally:
