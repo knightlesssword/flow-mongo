@@ -1,9 +1,7 @@
-# Bundled dependencies — regenerate with: pip install pymongo --target lib/
-lib/
-
 # Python cache
 __pycache__/
 *.pyc
+*.pyd
 *.pyo
 
 # User data (saved connections — contains URIs/credentials)
